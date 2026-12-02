@@ -7,7 +7,8 @@ BBC iPlayer…) and every installed app below it.
 ## Install
 1. Install TizenBrew (Developer Mode on, Host PC IP `127.0.0.1` afterwards).
 2. In TizenBrew press the green button > Add Module > GitHub (or type the full name) and add
-   `gh/EnemyBot3/tizen-launcher`.
+   `EnemyBot3/tizen-launcher@boot` (the `boot` tag holds a fixed starter page that always loads the
+   newest commit of `main`, so updates reach the TV at once).
 3. Open it once: it sets itself as TizenBrew's auto-launch module, so opening TizenBrew opens Home.
    Turn on Settings > General > Autorun Last App on the TV to start in it.
 

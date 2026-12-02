@@ -5,15 +5,15 @@
   <title>Home</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@200;300;400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css">
+  <style>html, body { margin: 0; width: 1920px; height: 1080px; background: #07070d; overflow: hidden; }</style>
 </head>
 <body>
   <div id="sky"><div class="blob a"></div><div class="blob b"></div><div class="blob c"></div></div>
   <div id="shade"></div>
 
   <header>
-    <div id="greeting">Good evening</div>
-    <div id="time-row"><span id="clock">00:00</span><span id="divider"></span><span id="date"></span></div>
+    <div id="greeting"></div>
+    <div id="time-row"><span id="clock"></span><span id="divider"></span><span id="date"></span></div>
   </header>
 
   <main>
@@ -29,6 +29,38 @@
 
   <div id="status"></div>
   <div id="toast"></div>
-  <script src="launcher.js"></script>
+  <!--
+    Starter: TizenBrew and the CDN cache this page for hours, so it never changes. It asks GitHub for the newest
+    commit and loads that exact version of style.css and launcher.js (immutable on the CDN, so always fresh).
+  -->
+  <script>
+    (function () {
+      var REPO = 'EnemyBot3/tizen-launcher';
+      var started = false;
+      function load(ref) {
+        if (started) return;
+        started = true;
+        var base = 'https://cdn.jsdelivr.net/gh/' + REPO + '@' + ref + '/app/';
+        var css = document.createElement('link');
+        css.rel = 'stylesheet';
+        css.href = base + 'style.css';
+        document.head.appendChild(css);
+        var js = document.createElement('script');
+        js.src = base + 'launcher.js';
+        document.body.appendChild(js);
+      }
+      var xhr = new XMLHttpRequest();
+      xhr.open('GET', 'https://api.github.com/repos/' + REPO + '/commits/main');
+      xhr.setRequestHeader('Accept', 'application/vnd.github.sha');
+      xhr.timeout = 4000;
+      xhr.onload = function () {
+        var sha = (xhr.responseText || '').trim();
+        load(/^[0-9a-f]{40}$/.test(sha) ? sha : 'main');
+      };
+      xhr.onerror = xhr.ontimeout = function () { load('main'); };
+      xhr.send();
+      setTimeout(function () { load('main'); }, 5000);
+    })();
+  </script>
 </body>
 </html>
