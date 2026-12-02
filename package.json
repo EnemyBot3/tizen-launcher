@@ -1,10 +1,17 @@
 {
   "name": "tizen-launcher",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "A clean TV home screen for Samsung Tizen TVs, as a TizenBrew app module",
   "packageType": "app",
   "appName": "Home",
   "appPath": "app/index.html",
-  "keys": ["ColorF0Red", "ColorF1Green", "ColorF2Yellow", "ColorF3Blue", "Info"],
-  "license": "MIT"
+  "keys": [
+    "ColorF0Red",
+    "ColorF1Green",
+    "ColorF2Yellow",
+    "ColorF3Blue",
+    "Info"
+  ],
+  "license": "MIT",
+  "serviceFile": "service/boot.js"
 }

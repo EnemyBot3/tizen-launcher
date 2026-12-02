@@ -2,7 +2,7 @@
  * Home: a clean TV home screen for Samsung Tizen TVs, running as a TizenBrew app module.
  * - Clock, greeting, date; drifting colour background.
  * - Favourites row (TizenTube and the big streaming apps) and an All apps row, from the TV's installed apps.
- * - Tiles open native apps with tizen.application.launch; TizenTube (a TizenBrew module) is started the way
+ * - Tiles open apps through the Home service (service/main.js, on the TV); TizenTube (a TizenBrew module) is started the way
  *   TizenBrew's own menu does it, over its WebSocket service on 127.0.0.1:8081.
  * - On first run it sets itself as TizenBrew's auto-launch module, so opening TizenBrew opens Home.
  */
@@ -18,7 +18,7 @@
 
   var rows = [];           // [{el, tiles: [{el, open}]}]
   var pos = { row: 0, col: 0 };
-  var ws = null, modules = [];
+  var ws = null, modules = [], errors = [];
 
   // ---------- clock ----------
   function pad(n) { return (n < 10 ? '0' : '') + n; }
@@ -68,16 +68,15 @@
 
   function launchApp(app) {
     return function () {
-      if (app.viaRemote && remote && remote.readyState === 1) {
-        remote.send(JSON.stringify({ method: 'ms.channel.emit', params: { event: 'ed.apps.launch', to: 'host',
-          data: { appId: app.id, action_type: 'DEEP_LINK' } } }));
-        return;
-      }
-      try {
-        tizen.application.launch(app.id, null, function (e) { toast('Cannot open ' + app.name + ': ' + e.message); });
-      } catch (e) {
-        toast('Cannot open ' + app.name);
-      }
+      var xhr = new XMLHttpRequest();
+      xhr.open('GET', SERVICE + '/launch?id=' + encodeURIComponent(app.id));
+      xhr.onload = function () {
+        var r = {};
+        try { r = JSON.parse(xhr.responseText); } catch (e) { /* treat as failure below */ }
+        if (!r.ok) toast('Cannot open ' + app.name + (r.error ? ': ' + r.error : ''));
+      };
+      xhr.onerror = function () { toast('Home service not running'); };
+      xhr.send();
     };
   }
 
@@ -118,70 +117,46 @@
 
   function usable(a) { return a.name && !HIDDEN.test(a.id) && !HIDDEN.test(a.name); }
 
-  /** Installed apps from Tizen's app API; when that is not allowed or comes back empty, from the TV's own
-   * remote-control service on this TV (127.0.0.1:8001, what SmartThings uses), which also launches them. */
-  function loadApps() {
-    var done = false;
-    function fallback(why) {
-      if (done) return;
-      done = true;
-      errors.push('Tizen app list: ' + why);
-      status(errors.join(' | '));
-      remoteApps();
-    }
-    try {
-      tizen.application.getAppsInfo(function (list) {
-        var apps = list.filter(function (a) { return a.show && usable(a); });
-        if (!apps.length) return fallback('empty (' + list.length + ' total)');
-        done = true;
-        status('');
-        build(apps);
-      }, function (e) { fallback(e.name + ' ' + e.message); });
-    } catch (e) {
-      fallback(String(e && e.message || e));
-    }
+  // The Home service (service/main.js, run by TizenBrew on the TV) lists and opens apps: this page has no
+  // Tizen API of its own.
+  var SERVICE = 'http://127.0.0.1:8093';
+
+  function iconUrl(icon) {
+    if (!icon) return '';
+    if (/^https?:/.test(icon)) return icon;
+    return SERVICE + '/icon?path=' + encodeURIComponent(icon);
   }
 
-  var remote = null;
-  var errors = [];
-  /** The TV's remote-control service: plain 8001 on older TVs, TLS 8002 (self-signed) on newer ones. */
-  function remoteApps(urls) {
-    urls = urls || ['ws://127.0.0.1:8001', 'wss://127.0.0.1:8002'];
-    if (!urls.length) {
-      status(errors.join(' | '));
-      return build([]);
-    }
-    var url = urls[0] + '/api/v2/channels/samsung.remote.control?name=' + btoa('Home');
-    var opened = false;
-    try {
-      remote = new WebSocket(url);
-    } catch (e) {
-      errors.push(urls[0] + ': ' + e.message);
-      return remoteApps(urls.slice(1));
-    }
-    remote.onopen = function () { opened = true; };
-    remote.onmessage = function (event) {
-      var msg = JSON.parse(event.data);
-      if (msg.event === 'ms.channel.connect') {
-        remote.send(JSON.stringify({ method: 'ms.channel.emit', params: { event: 'ed.installedApp.get', to: 'host' } }));
-      } else if (msg.event === 'ed.installedApp.get') {
-        var list = (msg.data && msg.data.data) || [];
-        status('');
-        build(list.map(function (a) {
-          return { id: a.appId, name: a.name, iconPath: a.icon || '', viaRemote: true };
-        }).filter(usable));
-      } else if (msg.event === 'ms.channel.unauthorized' || msg.event === 'ms.channel.timeOut') {
-        status('The TV has not approved Home yet. Settings > General > External Device Manager > Device Connection'
-          + ' Manager > Device List: set "Home" to Allow. Trying again every 10 s.');
-        try { remote.close(); } catch (e) { /* already closed */ }
-        setTimeout(function () { remoteApps(urls); }, 10000);
+  function loadApps(attempt) {
+    attempt = attempt || 0;
+    var xhr = new XMLHttpRequest();
+    xhr.open('GET', SERVICE + '/apps');
+    xhr.timeout = 25000;
+    xhr.onload = function () {
+      var r;
+      try { r = JSON.parse(xhr.responseText); } catch (e) { return status('Home service sent nonsense'); }
+      var apps = (r.apps || []).map(function (a) { return { id: a.id, name: a.name, iconPath: iconUrl(a.icon) }; })
+        .filter(usable);
+      status(apps.length ? '' : 'No apps found: ' + (r.errors || []).join(' | '));
+      serviceVersion = r.commit || '';
+      showVersion();
+      build(apps);
+    };
+    xhr.onerror = xhr.ontimeout = function () {
+      if (attempt < 20) {
+        status('Starting the Home service...');
+        setTimeout(function () { loadApps(attempt + 1); }, 2000);
+      } else {
+        status('The Home service is not running. Close TizenBrew and open it again.');
       }
     };
-    remote.onerror = function () {
-      if (opened) return;
-      errors.push(urls[0] + ': cannot connect');
-      remoteApps(urls.slice(1));
-    };
+    xhr.send();
+  }
+
+  var serviceVersion = '', pageVersion = '';
+  function showVersion() {
+    var v = document.getElementById('version');
+    if (v) v.textContent = 'Home ' + pageVersion + (serviceVersion ? ' / service ' + serviceVersion : '');
   }
 
   function status(text) {
@@ -248,8 +223,9 @@
     var m = src.match(/@([0-9a-f]{7})[0-9a-f]*\//) || src.match(/@([^/]+)\//);
     var v = document.createElement('div');
     v.id = 'version';
-    v.textContent = 'Home ' + (m ? m[1] : 'dev');
     document.body.appendChild(v);
+    pageVersion = m ? m[1] : 'dev';
+    showVersion();
   })();
 
   tick();
