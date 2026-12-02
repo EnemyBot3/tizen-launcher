@@ -18,7 +18,7 @@
 
   var rows = [];           // [{el, tiles: [{el, open}]}]
   var pos = { row: 0, col: 0 };
-  var ws = null, modules = [], errors = [];
+  var ws = null, modules = [], errors = [], selfModule = null;
 
   // ---------- clock ----------
   function pad(n) { return (n < 10 ? '0' : '') + n; }
@@ -147,7 +147,8 @@
         status('Starting the Home service...');
         setTimeout(function () { loadApps(attempt + 1); }, 2000);
       } else {
-        status('The Home service is not running. Close TizenBrew and open it again.');
+        status('The Home service is not running.');
+        serviceReport();
       }
     };
     xhr.send();
@@ -192,6 +193,10 @@
   });
 
   // ---------- TizenBrew service ----------
+  function serviceReport() {
+    if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 7 }));
+  }
+
   function myModuleName() {
     var m = location.pathname.match(/\/module\/([^/]+)\//);
     return m ? decodeURIComponent(m[1]) : null;
@@ -202,8 +207,16 @@
     ws.onopen = function () { ws.send(JSON.stringify({ type: 4 })); };   // GetModules
     ws.onmessage = function (event) {
       var msg = JSON.parse(event.data);
+      if (msg.type === 7) {   // GetServiceStatuses
+        var mine = (msg.payload || []).filter(function (x) { return x.name === myModuleName(); })[0];
+        status('Service report: ' + (mine ? (mine.hasCrashed ? 'crashed: ' + JSON.stringify(mine.error) : 'running')
+          : 'not started (' + (msg.payload || []).length + ' services; module serviceFile '
+            + (selfModule && selfModule.serviceFile ? selfModule.serviceFile : 'missing') + ')'));
+        return;
+      }
       if (msg.type === 4) {
         if (!msg.payload) return setTimeout(function () { ws.send(JSON.stringify({ type: 4 })); }, 500);
+        selfModule = msg.payload.filter(function (m) { return m.fullName === myModuleName(); })[0] || null;
         modules = msg.payload.filter(function (m) { return m.fullName !== myModuleName(); });
         build(lastApps);
         var me = myModuleName();
