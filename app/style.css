@@ -54,3 +54,4 @@ section { margin-top: 28px; }
   background: rgba(20,20,28,.92); font-size: 22px; opacity: 0; transition: opacity .3s; }
 #toast.show { opacity: 1; }
 #status { position: fixed; right: 112px; top: 80px; max-width: 1100px; text-align: right; font-size: 20px; color: rgba(255,200,170,.85); }
+#version { position: fixed; right: 24px; bottom: 16px; font-size: 16px; color: rgba(255,255,255,.35); }

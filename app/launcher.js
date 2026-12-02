@@ -90,7 +90,9 @@
     };
   }
 
+  var lastApps = [];
   function build(apps) {
+    lastApps = apps;
     var fav = document.getElementById('favourites'), all = document.getElementById('apps');
     fav.innerHTML = '';
     all.innerHTML = '';
@@ -169,8 +171,10 @@
           return { id: a.appId, name: a.name, iconPath: a.icon || '', viaRemote: true };
         }).filter(usable));
       } else if (msg.event === 'ms.channel.unauthorized' || msg.event === 'ms.channel.timeOut') {
-        errors.push(urls[0] + ': ' + msg.event + ' (accept the prompt on the TV, then press Red)');
-        status(errors.join(' | '));
+        status('The TV has not approved Home yet. Settings > General > External Device Manager > Device Connection'
+          + ' Manager > Device List: set "Home" to Allow. Trying again every 10 s.');
+        try { remote.close(); } catch (e) { /* already closed */ }
+        setTimeout(function () { remoteApps(urls); }, 10000);
       }
     };
     remote.onerror = function () {
@@ -226,7 +230,7 @@
       if (msg.type === 4) {
         if (!msg.payload) return setTimeout(function () { ws.send(JSON.stringify({ type: 4 })); }, 500);
         modules = msg.payload.filter(function (m) { return m.fullName !== myModuleName(); });
-        loadApps();
+        build(lastApps);
         var me = myModuleName();
         if (me && localStorage.getItem('autolaunchSet') !== me) {
           ws.send(JSON.stringify({ type: 10, payload: { action: 'autolaunch', module: me } }));   // ModuleAction
@@ -237,6 +241,16 @@
     };
     ws.onclose = function () { setTimeout(connect, 3000); };
   }
+
+  // Running version: the commit the starter page loaded (…@<sha>/app/launcher.js), shown bottom-right.
+  (function () {
+    var src = (document.currentScript && document.currentScript.src) || '';
+    var m = src.match(/@([0-9a-f]{7})[0-9a-f]*\//) || src.match(/@([^/]+)\//);
+    var v = document.createElement('div');
+    v.id = 'version';
+    v.textContent = 'Home ' + (m ? m[1] : 'dev');
+    document.body.appendChild(v);
+  })();
 
   tick();
   setInterval(tick, 10000);
