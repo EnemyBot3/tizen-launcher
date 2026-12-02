@@ -123,7 +123,8 @@
     function fallback(why) {
       if (done) return;
       done = true;
-      status('Tizen app list: ' + why + '; asking the TV remote service');
+      errors.push('Tizen app list: ' + why);
+      status(errors.join(' | '));
       remoteApps();
     }
     try {
@@ -140,13 +141,23 @@
   }
 
   var remote = null;
-  function remoteApps() {
-    try {
-      remote = new WebSocket('ws://127.0.0.1:8001/api/v2/channels/samsung.remote.control?name=' + btoa('Home'));
-    } catch (e) {
-      status('Remote service unavailable: ' + e.message);
+  var errors = [];
+  /** The TV's remote-control service: plain 8001 on older TVs, TLS 8002 (self-signed) on newer ones. */
+  function remoteApps(urls) {
+    urls = urls || ['ws://127.0.0.1:8001', 'wss://127.0.0.1:8002'];
+    if (!urls.length) {
+      status(errors.join(' | '));
       return build([]);
     }
+    var url = urls[0] + '/api/v2/channels/samsung.remote.control?name=' + btoa('Home');
+    var opened = false;
+    try {
+      remote = new WebSocket(url);
+    } catch (e) {
+      errors.push(urls[0] + ': ' + e.message);
+      return remoteApps(urls.slice(1));
+    }
+    remote.onopen = function () { opened = true; };
     remote.onmessage = function (event) {
       var msg = JSON.parse(event.data);
       if (msg.event === 'ms.channel.connect') {
@@ -158,10 +169,15 @@
           return { id: a.appId, name: a.name, iconPath: a.icon || '', viaRemote: true };
         }).filter(usable));
       } else if (msg.event === 'ms.channel.unauthorized' || msg.event === 'ms.channel.timeOut') {
-        status('The TV did not allow Home to list apps (' + msg.event + '). Accept the prompt and press Red.');
+        errors.push(urls[0] + ': ' + msg.event + ' (accept the prompt on the TV, then press Red)');
+        status(errors.join(' | '));
       }
     };
-    remote.onerror = function () { status('Cannot reach the TV remote service on port 8001'); build([]); };
+    remote.onerror = function () {
+      if (opened) return;
+      errors.push(urls[0] + ': cannot connect');
+      remoteApps(urls.slice(1));
+    };
   }
 
   function status(text) {
