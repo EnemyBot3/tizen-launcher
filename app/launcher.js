@@ -68,6 +68,11 @@
 
   function launchApp(app) {
     return function () {
+      if (app.viaRemote && remote && remote.readyState === 1) {
+        remote.send(JSON.stringify({ method: 'ms.channel.emit', params: { event: 'ed.apps.launch', to: 'host',
+          data: { appId: app.id, action_type: 'DEEP_LINK' } } }));
+        return;
+      }
       try {
         tizen.application.launch(app.id, null, function (e) { toast('Cannot open ' + app.name + ': ' + e.message); });
       } catch (e) {
@@ -109,18 +114,59 @@
     focus();
   }
 
+  function usable(a) { return a.name && !HIDDEN.test(a.id) && !HIDDEN.test(a.name); }
+
+  /** Installed apps from Tizen's app API; when that is not allowed or comes back empty, from the TV's own
+   * remote-control service on this TV (127.0.0.1:8001, what SmartThings uses), which also launches them. */
   function loadApps() {
+    var done = false;
+    function fallback(why) {
+      if (done) return;
+      done = true;
+      status('Tizen app list: ' + why + '; asking the TV remote service');
+      remoteApps();
+    }
     try {
       tizen.application.getAppsInfo(function (list) {
-        build(list.filter(function (a) { return a.show && a.name && !HIDDEN.test(a.id) && !HIDDEN.test(a.name); }));
-      }, function (e) {
-        toast('Cannot list apps: ' + e.message);
-        build([]);
-      });
+        var apps = list.filter(function (a) { return a.show && usable(a); });
+        if (!apps.length) return fallback('empty (' + list.length + ' total)');
+        done = true;
+        status('');
+        build(apps);
+      }, function (e) { fallback(e.name + ' ' + e.message); });
     } catch (e) {
-      toast('App list unavailable here');
-      build([]);
+      fallback(String(e && e.message || e));
     }
+  }
+
+  var remote = null;
+  function remoteApps() {
+    try {
+      remote = new WebSocket('ws://127.0.0.1:8001/api/v2/channels/samsung.remote.control?name=' + btoa('Home'));
+    } catch (e) {
+      status('Remote service unavailable: ' + e.message);
+      return build([]);
+    }
+    remote.onmessage = function (event) {
+      var msg = JSON.parse(event.data);
+      if (msg.event === 'ms.channel.connect') {
+        remote.send(JSON.stringify({ method: 'ms.channel.emit', params: { event: 'ed.installedApp.get', to: 'host' } }));
+      } else if (msg.event === 'ed.installedApp.get') {
+        var list = (msg.data && msg.data.data) || [];
+        status('');
+        build(list.map(function (a) {
+          return { id: a.appId, name: a.name, iconPath: a.icon || '', viaRemote: true };
+        }).filter(usable));
+      } else if (msg.event === 'ms.channel.unauthorized' || msg.event === 'ms.channel.timeOut') {
+        status('The TV did not allow Home to list apps (' + msg.event + '). Accept the prompt and press Red.');
+      }
+    };
+    remote.onerror = function () { status('Cannot reach the TV remote service on port 8001'); build([]); };
+  }
+
+  function status(text) {
+    var s = document.getElementById('status');
+    if (s) s.textContent = text;
   }
 
   // ---------- focus ----------
