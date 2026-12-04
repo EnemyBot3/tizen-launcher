@@ -18,7 +18,7 @@
 
   var rows = [];           // [{el, tiles: [{el, open}]}]
   var pos = { row: 0, col: 0 };
-  var ws = null, modules = [], errors = [], selfModule = null;
+  var ws = null, modules = [], errors = [], selfModule = null, commitRef = '';
 
   // ---------- clock ----------
   function pad(n) { return (n < 10 ? '0' : '') + n; }
@@ -127,31 +127,46 @@
     return SERVICE + '/icon?path=' + encodeURIComponent(icon);
   }
 
+  function get(path, timeout, done) {
+    var xhr = new XMLHttpRequest();
+    xhr.open('GET', SERVICE + path);
+    xhr.timeout = timeout;
+    xhr.onload = function () {
+      var r = null;
+      try { r = JSON.parse(xhr.responseText); } catch (e) { /* not JSON */ }
+      done(r ? null : 'bad reply (' + xhr.status + ')', r);
+    };
+    xhr.onerror = function () { done('no answer'); };
+    xhr.ontimeout = function () { done('timed out'); };
+    xhr.send();
+  }
+
+  // 1. wait for the service to listen, 2. boot it on this page's commit, 3. ask for the apps.
   function loadApps(attempt) {
     attempt = attempt || 0;
-    var xhr = new XMLHttpRequest();
-    xhr.open('GET', SERVICE + '/apps');
-    xhr.timeout = 25000;
-    xhr.onload = function () {
-      var r;
-      try { r = JSON.parse(xhr.responseText); } catch (e) { return status('Home service sent nonsense'); }
-      var apps = (r.apps || []).map(function (a) { return { id: a.id, name: a.name, iconPath: iconUrl(a.icon) }; })
-        .filter(usable);
-      status(apps.length ? '' : 'No apps found: ' + (r.errors || []).join(' | '));
-      serviceVersion = r.commit || '';
-      showVersion();
-      build(apps);
-    };
-    xhr.onerror = xhr.ontimeout = function () {
-      if (attempt < 20) {
-        status('Starting the Home service...');
-        setTimeout(function () { loadApps(attempt + 1); }, 2000);
-      } else {
+    get('/ping', 3000, function (err, r) {
+      if (err) {
+        if (attempt < 15) {
+          status('Starting the Home service... (' + (attempt + 1) + ')');
+          return setTimeout(function () { loadApps(attempt + 1); }, 2000);
+        }
         status('The Home service is not running.');
-        serviceReport();
+        return serviceReport();
       }
-    };
-    xhr.send();
+      status('Loading the Home service...' + (r.tizen ? '' : ' (no tizen object!)'));
+      get('/boot?ref=' + encodeURIComponent(commitRef || 'main'), 30000, function (err2, b) {
+        if (err2 || !b || !b.ok) return status('Home service could not load: ' + (err2 || (b && b.error)));
+        serviceVersion = String(b.core || '').slice(0, 7);
+        showVersion();
+        get('/apps', 15000, function (err3, list) {
+          if (err3 || !list) return status('App list failed: ' + err3);
+          var found = (list.apps || []).map(function (x) { return { id: x.id, name: x.name, iconPath: iconUrl(x.icon) }; })
+            .filter(usable);
+          status(found.length ? '' : 'No apps: ' + (list.error || 'empty list'));
+          build(found);
+        });
+      });
+    });
   }
 
   var serviceVersion = '', pageVersion = '';
@@ -233,6 +248,8 @@
   // Running version: the commit the starter page loaded (…@<sha>/app/launcher.js), shown bottom-right.
   (function () {
     var src = (document.currentScript && document.currentScript.src) || '';
+    var full = src.match(/@([0-9a-f]{40})\//);
+    commitRef = full ? full[1] : '';
     var m = src.match(/@([0-9a-f]{7})[0-9a-f]*\//) || src.match(/@([^/]+)\//);
     var v = document.createElement('div');
     v.id = 'version';
